@@ -696,3 +696,48 @@ index 03fd58f..1b0d545 100644
      UPDATE_COMMAND ""
      CONFIGURE_COMMAND <SOURCE_DIR>/configure
          --target=${TARGET_ARCH}
+diff --git a/packages/ffmpeg-0001-timestamp-zero.patch b/packages/ffmpeg-0001-timestamp-zero.patch
+new file mode 100644
+index 0000000..aee0a85
+--- /dev/null
++++ b/packages/ffmpeg-0001-timestamp-zero.patch
+@@ -0,0 +1,27 @@
++From 2ba1205b75695728b05475fc1c585e8e45af3060 Mon Sep 17 00:00:00 2001
++From: build <build@localhost>
++Date: Thu, 31 Dec 2026 19:51:41 +0800
++Subject: [PATCH] avutil/timestamp: no infinity for a zero timestamp
++
++GCC 15 with FFmpeg's flags compiles the zero case into a call with
++precision INT_MAX, which overflows the buffer.
++---
++ libavutil/timestamp.c | 2 +-
++ 1 file changed, 1 insertion(+), 1 deletion(-)
++
++diff --git a/libavutil/timestamp.c b/libavutil/timestamp.c
++index 6c231a5..be4540d 100644
++--- a/libavutil/timestamp.c
+++++ b/libavutil/timestamp.c
++@@ -24,7 +24,7 @@ char *av_ts_make_time_string2(char *buf, int64_t ts, AVRational tb)
++         snprintf(buf, AV_TS_MAX_STRING_SIZE, "NOPTS");
++     } else {
++         double val = av_q2d(tb) * ts;
++-        double log = (fpclassify(val) == FP_ZERO ? -INFINITY : floor(log10(fabs(val))));
+++        double log = (fpclassify(val) == FP_ZERO ? 0 : floor(log10(fabs(val))));
++         int precision = (isfinite(log) && log < 0) ? -log + 5 : 6;
++         int last = snprintf(buf, AV_TS_MAX_STRING_SIZE, "%.*f", precision, val);
++         last = FFMIN(last, AV_TS_MAX_STRING_SIZE - 1) - 1;
++-- 
++2.55.0.windows.5
++
+diff --git a/packages/ffmpeg.cmake b/packages/ffmpeg.cmake
+index 76067b2..aa60044 100644
+--- a/packages/ffmpeg.cmake
++++ b/packages/ffmpeg.cmake
+@@ -20,6 +20,7 @@ ExternalProject_Add(ffmpeg
+     GIT_CLONE_FLAGS "--sparse --filter=tree:0"
+     GIT_CLONE_POST_COMMAND "sparse-checkout set --no-cone /* !tests/ref/fate"
+     UPDATE_COMMAND ""
++    PATCH_COMMAND ${EXEC} git am --3way ${CMAKE_CURRENT_SOURCE_DIR}/ffmpeg-*.patch
+     CONFIGURE_COMMAND ${EXEC} CONF=1 <SOURCE_DIR>/configure
+         --cross-prefix=${TARGET_ARCH}-
+         --prefix=${MINGW_INSTALL_PREFIX}
