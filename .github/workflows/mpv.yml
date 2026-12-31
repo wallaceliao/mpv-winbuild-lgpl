@@ -140,6 +140,22 @@ jobs:
           fi
           echo "GPL guard passed"
 
+      # No software H.264, HEVC or VVC codec; the vendor decoders must be in.
+      - name: Codec guard
+        run: |
+          set -euo pipefail
+          c=mpv-winbuild-cmake/build$BIT/lgpl-evidence/ffmpeg-config-components.h
+          grep -E 'CONFIG_[A-Z0-9_]*(H264|HEVC|VVC|X264|X265)[A-Z0-9_]*_(DECODER|ENCODER|HWACCEL) ' "$c"
+          for d in H264_DECODER HEVC_DECODER VVC_DECODER; do
+            grep -qx "#define CONFIG_$d 0" "$c"
+          done
+          if grep -E '^#define CONFIG_(LIBX264|LIBX264RGB|LIBX265|LIBOPENH264|LIBKVAZAAR)_ENCODER 1' "$c"; then
+            echo "software H.264 or HEVC encoder in the build"; exit 1
+          fi
+          for d in H264_QSV H264_CUVID H264_AMF HEVC_QSV HEVC_CUVID HEVC_AMF; do
+            grep -qx "#define CONFIG_${d}_DECODER 1" "$c"
+          done
+
       - name: Collect release files
         run: |
           set -euo pipefail
@@ -150,6 +166,11 @@ jobs:
           # The bare DLL too, so consumers need no 7-Zip (BCJ2 defeats py7zr).
           7z e -y -o"$out" "$dev" libmpv-2.dll -r >/dev/null
           cp "$b"/lgpl-evidence/* "$out/config/"
+          for exe in ffmpeg.exe ffprobe.exe; do
+            p=$(find "$b/install" -name "$exe" | head -1)
+            test -n "$p"
+            cp "$p" "$out/"
+          done
           cp pins.env patches/lgpl.patch LICENSES.md "$out/"
           # Corresponding source: every compiled package plus the scripts that
           # control the build (this repo and the patched recipes).
@@ -203,4 +224,9 @@ jobs:
             echo "- The source archive holds every compiled package and the build scripts. Licences: LICENSES.md. Checksums: SHA256SUMS."
           } > notes.md
           mapfile -t files < <(find dist -type f | sort)
-          gh release create "$tag" "${files[@]}" --title "$tag" --notes-file notes.md --target "${{ github.sha }}"
+          extra=()
+          if [ "${{ github.ref_name }}" != "main" ]; then
+            tag="$tag-${{ github.ref_name }}"
+            extra=(--prerelease)
+          fi
+          gh release create "$tag" "${extra[@]}" "${files[@]}" --title "$tag" --notes-file notes.md --target "${{ github.sha }}"

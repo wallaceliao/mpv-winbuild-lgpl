@@ -1,5 +1,5 @@
 diff --git a/packages/CMakeLists.txt b/packages/CMakeLists.txt
-index 528db95..4748806 100644
+index 528db95..b3f0d12 100644
 --- a/packages/CMakeLists.txt
 +++ b/packages/CMakeLists.txt
 @@ -1,8 +1,6 @@
@@ -11,12 +11,14 @@ index 528db95..4748806 100644
      uchardet
      zlib
      bzip2
-@@ -22,12 +20,9 @@ list(APPEND ep
+@@ -22,12 +20,11 @@ list(APPEND ep
      fontconfig
      libunibreak
      libass
 -    subrandr
      nvcodec-headers
++    libvpl
++    amf-headers
      xxhash
      dav1d
 -    libbs2b
@@ -24,7 +26,7 @@ index 528db95..4748806 100644
      #highway
      #libjxl
      angle-headers
-@@ -42,12 +37,8 @@ list(APPEND ep
+@@ -42,12 +39,8 @@ list(APPEND ep
      glad
      fast_float
      libplacebo
@@ -37,6 +39,27 @@ index 528db95..4748806 100644
  )
  foreach(package IN LISTS ep)
      if(NOT ${SINGLE_SOURCE_LOCATION} STREQUAL "")
+diff --git a/packages/amf-headers.cmake b/packages/amf-headers.cmake
+new file mode 100644
+index 0000000..88c26d4
+--- /dev/null
++++ b/packages/amf-headers.cmake
+@@ -0,0 +1,15 @@
++ExternalProject_Add(amf-headers
++    GIT_REPOSITORY https://github.com/GPUOpen-LibrariesAndSDKs/AMF.git
++    GIT_TAG 57ee0cfb0e1a08d9041f77435653794c1b012be0  # v1.5.3
++    SOURCE_DIR ${SOURCE_LOCATION}
++    GIT_CLONE_FLAGS "--sparse --filter=tree:0"
++    GIT_CLONE_POST_COMMAND "sparse-checkout set --no-cone /amf/public/include"
++    UPDATE_COMMAND ""
++    CONFIGURE_COMMAND ""
++    BUILD_COMMAND ""
++    INSTALL_COMMAND ${CMAKE_COMMAND} -E copy_directory <SOURCE_DIR>/amf/public/include ${MINGW_INSTALL_PREFIX}/include/AMF
++    LOG_DOWNLOAD 1 LOG_UPDATE 1 LOG_INSTALL 1
++)
++
++force_rebuild_git(amf-headers)
++cleanup(amf-headers install)
 diff --git a/packages/angle-headers.cmake b/packages/angle-headers.cmake
 index 590aad5..5e4eee2 100644
 --- a/packages/angle-headers.cmake
@@ -116,10 +139,10 @@ index 7bafdef..3c9c8b9 100644
      CONFIGURE_COMMAND ""
      BUILD_COMMAND ""
 diff --git a/packages/ffmpeg.cmake b/packages/ffmpeg.cmake
-index d54fd1f..23d492f 100644
+index d54fd1f..058341e 100644
 --- a/packages/ffmpeg.cmake
 +++ b/packages/ffmpeg.cmake
-@@ -5,17 +5,15 @@ ExternalProject_Add(ffmpeg
+@@ -5,17 +5,17 @@ ExternalProject_Add(ffmpeg
          fontconfig
          harfbuzz
          lcms2
@@ -132,13 +155,15 @@ index d54fd1f..23d492f 100644
          libzimg
 -        libzvbi
          ${nvcodec_headers}
++        libvpl
++        amf-headers
          shaderc
      GIT_REPOSITORY https://github.com/FFmpeg/FFmpeg.git
 +    GIT_TAG @FFMPEG_TAG@
      SOURCE_DIR ${SOURCE_LOCATION}
      GIT_CLONE_FLAGS "--sparse --filter=tree:0"
      GIT_CLONE_POST_COMMAND "sparse-checkout set --no-cone /* !tests/ref/fate"
-@@ -28,9 +26,10 @@ ExternalProject_Add(ffmpeg
+@@ -28,29 +28,29 @@ ExternalProject_Add(ffmpeg
          --pkg-config-flags=--static
          --enable-cross-compile
          --enable-runtime-cpudetect
@@ -150,8 +175,12 @@ index d54fd1f..23d492f 100644
 -        --enable-version3
          --disable-doc
          --disable-ffplay
-         --disable-ffprobe
-@@ -38,19 +37,15 @@ ExternalProject_Add(ffmpeg
+-        --disable-ffprobe
++        --disable-decoder=h264,hevc,vvc
++        --enable-libvpl
++        --enable-amf
++        --extra-ldflags=-static
+         --disable-vdpau
          --disable-videotoolbox
          ${ffmpeg_cuda}
          --enable-lcms2
@@ -171,7 +200,7 @@ index d54fd1f..23d492f 100644
          --enable-opengl
          --enable-schannel
          ${ffmpeg_lto}
-@@ -62,5 +57,15 @@ ExternalProject_Add(ffmpeg
+@@ -62,5 +62,16 @@ ExternalProject_Add(ffmpeg
      LOG_DOWNLOAD 1 LOG_UPDATE 1 LOG_CONFIGURE 1 LOG_BUILD 1 LOG_INSTALL 1
  )
  
@@ -182,6 +211,7 @@ index d54fd1f..23d492f 100644
 +    DEPENDERS build
 +    COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_BINARY_DIR}/lgpl-evidence
 +    COMMAND ${CMAKE_COMMAND} -E copy <BINARY_DIR>/config.h ${CMAKE_BINARY_DIR}/lgpl-evidence/ffmpeg-config.h
++    COMMAND ${CMAKE_COMMAND} -E copy <BINARY_DIR>/config_components.h ${CMAKE_BINARY_DIR}/lgpl-evidence/ffmpeg-config-components.h
 +    COMMAND ${CMAKE_COMMAND} -E copy <BINARY_DIR>/ffbuild/config.mak ${CMAKE_BINARY_DIR}/lgpl-evidence/ffmpeg-config.mak
 +)
 +
@@ -361,6 +391,35 @@ index d0a526f..091c45c 100644
      SOURCE_DIR ${SOURCE_LOCATION}
      GIT_CLONE_FLAGS "--filter=tree:0"
      UPDATE_COMMAND ""
+diff --git a/packages/libvpl.cmake b/packages/libvpl.cmake
+new file mode 100644
+index 0000000..81e113e
+--- /dev/null
++++ b/packages/libvpl.cmake
+@@ -0,0 +1,23 @@
++ExternalProject_Add(libvpl
++    GIT_REPOSITORY https://github.com/intel/libvpl.git
++    GIT_TAG 614c133fb0996eb3058af8ad297cbe7c8db01b31  # v2.18.0
++    SOURCE_DIR ${SOURCE_LOCATION}
++    GIT_CLONE_FLAGS "--filter=tree:0"
++    UPDATE_COMMAND ""
++    CONFIGURE_COMMAND ${EXEC} CONF=1 cmake -H<SOURCE_DIR> -B<BINARY_DIR>
++        -G Ninja
++        -DCMAKE_BUILD_TYPE=Release
++        -DCMAKE_TOOLCHAIN_FILE=${TOOLCHAIN_FILE}
++        -DCMAKE_INSTALL_PREFIX=${MINGW_INSTALL_PREFIX}
++        -DCMAKE_FIND_ROOT_PATH=${MINGW_INSTALL_PREFIX}
++        -DBUILD_SHARED_LIBS=OFF
++        -DBUILD_TESTS=OFF
++        -DBUILD_EXAMPLES=OFF
++        -DINSTALL_EXAMPLES=OFF
++    BUILD_COMMAND ${EXEC} ninja -C <BINARY_DIR>
++    INSTALL_COMMAND ${EXEC} ninja -C <BINARY_DIR> install
++    LOG_DOWNLOAD 1 LOG_UPDATE 1 LOG_CONFIGURE 1 LOG_BUILD 1 LOG_INSTALL 1
++)
++
++force_rebuild_git(libvpl)
++cleanup(libvpl install)
 diff --git a/packages/libxml2.cmake b/packages/libxml2.cmake
 index 2148bd5..b57aa7e 100644
 --- a/packages/libxml2.cmake

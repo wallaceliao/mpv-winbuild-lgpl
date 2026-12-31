@@ -44,6 +44,8 @@ source archive records the exact trees.
 | fast_float | number parsing (headers) | Apache-2.0 OR MIT OR BSL-1.0 |
 | ANGLE headers | EGL/GLES headers | BSD-3-Clause |
 | nv-codec-headers | NVDEC/NVENC headers | MIT |
+| oneVPL (libvpl) | Intel Quick Sync dispatcher | MIT |
+| AMF headers | AMD decode and encode headers | MIT |
 | mingw-w64 CRT, winpthreads | C runtime | ZPL-2.1 / public domain; MIT-style |
 | libc++, libunwind (clang build) | C++ runtime | Apache-2.0 WITH LLVM-exception |
 | libstdc++, libgcc (gcc build) | C++ runtime | GPL-3.0 WITH GCC-exception-3.1 |
