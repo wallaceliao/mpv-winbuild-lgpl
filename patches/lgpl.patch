@@ -679,3 +679,20 @@ index ab33767..071901c 100644
              COMMAND ${EXEC} cppwinrt -input <BINARY_DIR>/Windows.winmd -output ${MINGW_INSTALL_PREFIX}/include/
      LOG_DOWNLOAD 1 LOG_UPDATE 1 LOG_CONFIGURE 1 LOG_BUILD 1 LOG_INSTALL 1
  )
+diff --git a/toolchain/gcc/gcc.cmake b/toolchain/gcc/gcc.cmake
+index 03fd58f..1b0d545 100644
+--- a/toolchain/gcc/gcc.cmake
++++ b/toolchain/gcc/gcc.cmake
+@@ -1,10 +1,10 @@
+ ExternalProject_Add(gcc
+     DEPENDS
+         mingw-w64-headers
+-    GIT_REPOSITORY https://github.com/Kosm8/gcc.git
++    GIT_REPOSITORY https://github.com/gcc-mirror/gcc.git
+     SOURCE_DIR ${SOURCE_LOCATION}
+     GIT_CLONE_FLAGS "--filter=tree:0"
+-    GIT_TAG releases/gcc-15
++    GIT_TAG 4db0e8df15bef836558857c291c323add11d035c # releases/gcc-15.3.0
+     UPDATE_COMMAND ""
+     CONFIGURE_COMMAND <SOURCE_DIR>/configure
+         --target=${TARGET_ARCH}
