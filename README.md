@@ -6,7 +6,8 @@
 
 Use Github Action to build mpv for Windows with latest commit.
 
-Based on <https://github.com/Kosm8/mpv-winbuild-cmake>.
+Based on <https://github.com/Kosm8/mpv-winbuild-cmake>. Builds read our copy of it,
+<https://github.com/wallaceliao/mpv-winbuild-cmake>, so the pinned recipes cannot disappear.
 
 ## Auto-Builds
 

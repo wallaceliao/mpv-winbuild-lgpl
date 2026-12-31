@@ -63,7 +63,7 @@ jobs:
       - name: Checkout recipes at the pinned commit
         uses: actions/checkout@v6
         with:
-          repository: Kosm8/mpv-winbuild-cmake
+          repository: wallaceliao/mpv-winbuild-cmake
           ref: ${{ env.CMAKE_SHA }}
           path: mpv-winbuild-cmake
 
@@ -220,7 +220,7 @@ jobs:
             echo "LGPL-2.1+ libmpv for Windows x86_64."
             echo
             echo "- mpv \`${MPV_TAG}\` (-Dgpl=false), FFmpeg \`${FFMPEG_TAG}\` (no --enable-gpl / version3 / nonfree)"
-            echo "- Recipes: Kosm8/mpv-winbuild-cmake@\`${CMAKE_SHA}\` + patches/lgpl.patch"
+            echo "- Recipes: wallaceliao/mpv-winbuild-cmake (copy of Kosm8/mpv-winbuild-cmake)@\`${CMAKE_SHA}\` + patches/lgpl.patch"
             echo "- The source archive holds every compiled package and the build scripts. Licences: LICENSES.md. Checksums: SHA256SUMS."
           } > notes.md
           mapfile -t files < <(find dist -type f | sort)

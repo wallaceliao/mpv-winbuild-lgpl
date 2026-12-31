@@ -97,7 +97,7 @@ jobs:
       - name: Checkout toolchain
         uses: actions/checkout@v6
         with:
-          repository: Kosm8/mpv-winbuild-cmake
+          repository: wallaceliao/mpv-winbuild-cmake
           ref: ${{ env.CMAKE_SHA }}
           path: mpv-winbuild-cmake
           fetch-depth: 0
@@ -187,7 +187,7 @@ jobs:
       - name: Checkout toolchain
         uses: actions/checkout@v6
         with:
-          repository: Kosm8/mpv-winbuild-cmake
+          repository: wallaceliao/mpv-winbuild-cmake
           ref: ${{ env.CMAKE_SHA }}
           path: mpv-winbuild-cmake
           fetch-depth: 0
