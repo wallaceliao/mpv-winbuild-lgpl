@@ -538,7 +538,7 @@ index f619e67..7ed8fb7 100644
 @@ -1,5 +1,6 @@
  ExternalProject_Add(nvcodec-headers
      GIT_REPOSITORY https://github.com/FFmpeg/nv-codec-headers.git
-+    GIT_TAG 33a9ede8d9914299d9262539c576a15bd0a19621  # master as of 2026-05-27
++    GIT_TAG 43d91706e097565f57b311e567f0219838bcc2f6  # n11.1.5.3: NVIDIA drivers 471.41 and newer
      SOURCE_DIR ${SOURCE_LOCATION}
      GIT_CLONE_FLAGS "--filter=tree:0"
      UPDATE_COMMAND ""
