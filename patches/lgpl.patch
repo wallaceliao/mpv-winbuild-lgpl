@@ -745,8 +745,8 @@ diff --git a/packages/ffmpeg-0002-mf-decoder.patch b/packages/ffmpeg-0002-mf-dec
 new file mode 100644
 --- /dev/null
 +++ b/packages/ffmpeg-0002-mf-decoder.patch
-@@ -0,0 +1,510 @@
-+From 95ce7f9fb36b628f08611dade78ee57ce38c49f4 Mon Sep 17 00:00:00 2001
+@@ -0,0 +1,512 @@
++From eb41a7d790173b6e61fe9211c2fc509e31d3c4a2 Mon Sep 17 00:00:00 2001
 +From: build <build@localhost>
 +Date: Fri, 1 Jan 2027 15:16:37 +0800
 +Subject: [PATCH] avcodec: add software-mode MediaFoundation H.264 and HEVC
@@ -757,8 +757,8 @@ new file mode 100644
 + configure              |   4 +
 + libavcodec/Makefile    |   2 +
 + libavcodec/allcodecs.c |   3 +
-+ libavcodec/mfdec.c     | 430 +++++++++++++++++++++++++++++++++++++++++
-+ 4 files changed, 439 insertions(+)
++ libavcodec/mfdec.c     | 432 +++++++++++++++++++++++++++++++++++++++++
++ 4 files changed, 441 insertions(+)
 + create mode 100644 libavcodec/mfdec.c
 +
 +diff --git a/configure b/configure
@@ -819,10 +819,10 @@ new file mode 100644
 + extern const FFCodec ff_vp9_qsv_decoder;
 +diff --git a/libavcodec/mfdec.c b/libavcodec/mfdec.c
 +new file mode 100644
-+index 0000000..63e9cc5
++index 0000000..5a7fde2
 +--- /dev/null
 ++++ b/libavcodec/mfdec.c
-+@@ -0,0 +1,430 @@
++@@ -0,0 +1,432 @@
 ++/*
 ++ * MediaFoundation video decoder wrapper, software mode only
 ++ *
@@ -854,6 +854,8 @@ new file mode 100644
 ++#undef _WIN32_WINNT
 ++#define _WIN32_WINNT 0x0602
 ++#endif
+++
+++#include "config_components.h"
 ++
 ++#include "mf_utils.h"
 ++#include "codec_internal.h"
