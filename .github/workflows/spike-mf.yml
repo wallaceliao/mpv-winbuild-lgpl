@@ -1,0 +1,54 @@
+name: Spike - Media Foundation decoder (ffmpeg.exe only)
+# A small FFmpeg with nothing but what is needed to test mfdec.c, in minutes
+# instead of the full build's half hour. Spike branch only; not released.
+
+on:
+  push:
+    branches: [mf-decoder-spike]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - name: Load pins
+        run: grep -E '^[A-Z_]+=' pins.env >> "$GITHUB_ENV"
+      - uses: actions/checkout@v6
+        with:
+          repository: wallaceliao/mpv-winbuild-cmake
+          ref: ${{ env.CMAKE_SHA }}
+          path: mpv-winbuild-cmake
+      - name: Install the cross compiler
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q gcc-mingw-w64-x86-64 nasm
+      - name: Fetch FFmpeg and apply our patches
+        run: |
+          set -euo pipefail
+          sed -e "s/@FFMPEG_TAG@/${FFMPEG_TAG}/" -e "s/@MPV_TAG@/${MPV_TAG}/" patches/lgpl.patch > /tmp/lgpl.patch
+          git -C mpv-winbuild-cmake apply /tmp/lgpl.patch
+          git clone -q --depth 1 --branch "$FFMPEG_TAG" https://github.com/FFmpeg/FFmpeg.git ffmpeg
+          git -C ffmpeg -c user.name=build -c user.email=build@localhost am --3way "$PWD"/mpv-winbuild-cmake/packages/ffmpeg-*.patch
+      - name: Build
+        run: |
+          set -euo pipefail
+          cd ffmpeg
+          ./configure --arch=x86_64 --target-os=mingw32 --cross-prefix=x86_64-w64-mingw32- \
+            --enable-cross-compile --disable-autodetect --enable-w32threads --enable-mediafoundation \
+            --disable-doc --disable-ffplay --disable-network --extra-ldflags=-static \
+            --disable-decoder=h264,hevc,vvc
+          grep -E 'CONFIG_(H264|HEVC)_MF_DECODER ' config_components.h
+          grep -qx '#define CONFIG_H264_MF_DECODER 1' config_components.h
+          grep -qx '#define CONFIG_HEVC_MF_DECODER 1' config_components.h
+          grep -qx '#define CONFIG_H264_DECODER 0' config_components.h
+          make -j"$(nproc)" 2>&1 | tee ../build.log | grep -E 'mfdec|error' || true
+          test -s ffmpeg.exe -a -s ffprobe.exe
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ffmpeg-mf-spike
+          path: |
+            ffmpeg/ffmpeg.exe
+            ffmpeg/ffprobe.exe

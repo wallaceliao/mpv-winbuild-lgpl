@@ -741,3 +741,517 @@ index 76067b2..aa60044 100644
      CONFIGURE_COMMAND ${EXEC} CONF=1 <SOURCE_DIR>/configure
          --cross-prefix=${TARGET_ARCH}-
          --prefix=${MINGW_INSTALL_PREFIX}
+diff --git a/packages/ffmpeg-0002-mf-decoder.patch b/packages/ffmpeg-0002-mf-decoder.patch
+new file mode 100644
+--- /dev/null
++++ b/packages/ffmpeg-0002-mf-decoder.patch
+@@ -0,0 +1,509 @@
++From 6753a1e5900629be335f87c119f07e5445a7489f Mon Sep 17 00:00:00 2001
++From: build <build@localhost>
++Date: Fri, 1 Jan 2027 15:16:37 +0800
++Subject: [PATCH] avcodec: add software-mode MediaFoundation H.264 and HEVC
++ decoders
++
++The codec is Windows' own, so FFmpeg's decoders are not needed.
++---
++ configure              |   4 +
++ libavcodec/Makefile    |   2 +
++ libavcodec/allcodecs.c |   3 +
++ libavcodec/mfdec.c     | 429 +++++++++++++++++++++++++++++++++++++++++
++ 4 files changed, 438 insertions(+)
++ create mode 100644 libavcodec/mfdec.c
++
++diff --git a/configure b/configure
++index 374bd5c..6712e38 100755
++--- a/configure
+++++ b/configure
++@@ -3636,6 +3636,8 @@ h264_mediacodec_decoder_select="h264_mp4toannexb_bsf h264_parser"
++ h264_mediacodec_encoder_deps="mediacodec"
++ h264_mediacodec_encoder_select="extract_extradata_bsf h264_metadata"
++ h264_mf_encoder_deps="mediafoundation"
+++h264_mf_decoder_deps="mediafoundation"
+++h264_mf_decoder_select="h264_mp4toannexb_bsf"
++ h264_mmal_decoder_deps="mmal"
++ h264_nvenc_encoder_deps="nvenc"
++ h264_nvenc_encoder_select="atsc_a53"
++@@ -3662,6 +3664,8 @@ hevc_mediacodec_decoder_select="hevc_mp4toannexb_bsf hevc_parser"
++ hevc_mediacodec_encoder_deps="mediacodec"
++ hevc_mediacodec_encoder_select="extract_extradata_bsf hevc_metadata"
++ hevc_mf_encoder_deps="mediafoundation"
+++hevc_mf_decoder_deps="mediafoundation"
+++hevc_mf_decoder_select="hevc_mp4toannexb_bsf"
++ hevc_nvenc_encoder_deps="nvenc"
++ hevc_nvenc_encoder_select="atsc_a53"
++ hevc_oh_decoder_deps="ohcodec"
++diff --git a/libavcodec/Makefile b/libavcodec/Makefile
++index 95ba308..c16f6d0 100644
++--- a/libavcodec/Makefile
+++++ b/libavcodec/Makefile
++@@ -431,6 +431,7 @@ OBJS-$(CONFIG_H264_DECODER)            += h264dec.o h264_cabac.o h264_cavlc.o \
++                                           h264_refs.o \
++                                           h264_slice.o h264data.o h274.o
++ OBJS-$(CONFIG_H264_AMF_ENCODER)        += amfenc_h264.o
+++OBJS-$(CONFIG_H264_MF_DECODER)         += mfdec.o mf_utils.o
++ OBJS-$(CONFIG_H264_AMF_DECODER)        += amfdec.o
++ OBJS-$(CONFIG_H264_CUVID_DECODER)      += cuviddec.o
++ OBJS-$(CONFIG_H264_D3D12VA_ENCODER)    += d3d12va_encode_h264.o h264_levels.o \
++@@ -462,6 +463,7 @@ OBJS-$(CONFIG_HDR_DECODER)             += hdrdec.o
++ OBJS-$(CONFIG_HDR_ENCODER)             += hdrenc.o
++ OBJS-$(CONFIG_HEVC_DECODER)            += h274.o
++ OBJS-$(CONFIG_HEVC_AMF_ENCODER)        += amfenc_hevc.o
+++OBJS-$(CONFIG_HEVC_MF_DECODER)         += mfdec.o mf_utils.o
++ OBJS-$(CONFIG_HEVC_AMF_DECODER)        += amfdec.o
++ OBJS-$(CONFIG_HEVC_CUVID_DECODER)      += cuviddec.o
++ OBJS-$(CONFIG_HEVC_D3D12VA_ENCODER)    += d3d12va_encode_hevc.o h265_profile_level.o \
++diff --git a/libavcodec/allcodecs.c b/libavcodec/allcodecs.c
++index 47eded2..97a5c53 100644
++--- a/libavcodec/allcodecs.c
+++++ b/libavcodec/allcodecs.c
++@@ -914,6 +914,9 @@ extern const FFCodec ff_vp8_v4l2m2m_encoder;
++ extern const FFCodec ff_vp8_vaapi_encoder;
++ extern const FFCodec ff_vp9_amf_decoder;
++ extern const FFCodec ff_vp9_cuvid_decoder;
+++// MediaFoundation last: a GPU decoder is preferred.
+++extern const FFCodec ff_h264_mf_decoder;
+++extern const FFCodec ff_hevc_mf_decoder;
++ extern const FFCodec ff_vp9_mediacodec_decoder;
++ extern const FFCodec ff_vp9_mediacodec_encoder;
++ extern const FFCodec ff_vp9_qsv_decoder;
++diff --git a/libavcodec/mfdec.c b/libavcodec/mfdec.c
++new file mode 100644
++index 0000000..bcc2a94
++--- /dev/null
+++++ b/libavcodec/mfdec.c
++@@ -0,0 +1,429 @@
+++/*
+++ * MediaFoundation video decoder wrapper, software mode only
+++ *
+++ * This file is part of FFmpeg.
+++ *
+++ * FFmpeg is free software; you can redistribute it and/or
+++ * modify it under the terms of the GNU Lesser General Public
+++ * License as published by the Free Software Foundation; either
+++ * version 2.1 of the License, or (at your option) any later version.
+++ *
+++ * FFmpeg is distributed in the hope that it will be useful,
+++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
+++ * Lesser General Public License for more details.
+++ *
+++ * You should have received a copy of the GNU Lesser General Public
+++ * License along with FFmpeg; if not, write to the Free Software
+++ * Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA
+++ */
+++
+++/*
+++ * The codec is the one Windows provides (built in for H.264, a Store package
+++ * for HEVC); FFmpeg's own decoders are not needed. No Direct3D device is given
+++ * to the transform, so frames arrive in ordinary memory.
+++ */
+++
+++#if !defined(_WIN32_WINNT) || _WIN32_WINNT < 0x0602
+++#undef _WIN32_WINNT
+++#define _WIN32_WINNT 0x0602
+++#endif
+++
+++#include "mf_utils.h"
+++#include "codec_internal.h"
+++#include "decode.h"
+++#include "libavutil/imgutils.h"
+++#include "libavutil/mathematics.h"
+++#include "compat/w32dlfcn.h"
+++
+++#define MF_TIMEBASE (AVRational){ 1, 10000000 }
+++
+++typedef struct MFDecContext {
+++    HMODULE library;
+++    MFFunctions functions;
+++    IMFTransform *mft;
+++    DWORD in_stream_id, out_stream_id;
+++    MFT_OUTPUT_STREAM_INFO out_info;
+++    AVPacket *pkt;          // packet the transform has not accepted yet
+++    int has_pkt;
+++    int draining;
+++    int coded_height;
+++    int stride;
+++} MFDecContext;
+++
+++static AVRational mfdec_timebase(AVCodecContext *avctx)
+++{
+++    if (avctx->pkt_timebase.num > 0 && avctx->pkt_timebase.den > 0)
+++        return avctx->pkt_timebase;
+++    return MF_TIMEBASE;
+++}
+++
+++static int mfdec_set_input_type(AVCodecContext *avctx)
+++{
+++    MFDecContext *c = avctx->priv_data;
+++    IMFMediaType *type;
+++    HRESULT hr;
+++
+++    hr = c->functions.MFCreateMediaType(&type);
+++    if (FAILED(hr))
+++        return AVERROR_EXTERNAL;
+++
+++    IMFMediaType_SetGUID(type, &MF_MT_MAJOR_TYPE, &MFMediaType_Video);
+++    IMFMediaType_SetGUID(type, &MF_MT_SUBTYPE,
+++                         ff_codec_to_mf_subtype(avctx->codec_id));
+++    // 7: mixed interlaced or progressive
+++    IMFMediaType_SetUINT32(type, &MF_MT_INTERLACE_MODE, 7);
+++    if (avctx->width > 0 && avctx->height > 0)
+++        ff_MFSetAttributeSize((IMFAttributes *)type, &MF_MT_FRAME_SIZE,
+++                              avctx->width, avctx->height);
+++
+++    hr = IMFTransform_SetInputType(c->mft, c->in_stream_id, type, 0);
+++    IMFMediaType_Release(type);
+++    if (FAILED(hr)) {
+++        av_log(avctx, AV_LOG_ERROR, "input type rejected (%s)\n", ff_hr_str(hr));
+++        return AVERROR_EXTERNAL;
+++    }
+++    return 0;
+++}
+++
+++// Pick NV12 or P010 and read the picture geometry that goes with it. Called at
+++// start and again whenever the transform reports a stream change.
+++static int mfdec_set_output_type(AVCodecContext *avctx)
+++{
+++    MFDecContext *c = avctx->priv_data;
+++    IMFMediaType *type = NULL;
+++    enum AVPixelFormat pix_fmt = AV_PIX_FMT_NONE;
+++    MFVideoArea area;
+++    UINT32 width = 0, height = 0, stride = 0;
+++    int visible_w, visible_h, ret;
+++    HRESULT hr;
+++    int i;
+++
+++    for (i = 0; ; i++) {
+++        GUID subtype;
+++
+++        hr = IMFTransform_GetOutputAvailableType(c->mft, c->out_stream_id, i, &type);
+++        if (FAILED(hr)) {
+++            av_log(avctx, AV_LOG_ERROR, "no NV12 or P010 output (%s)\n", ff_hr_str(hr));
+++            return AVERROR_EXTERNAL;
+++        }
+++        hr = IMFMediaType_GetGUID(type, &MF_MT_SUBTYPE, &subtype);
+++        if (!FAILED(hr)) {
+++            if (IsEqualGUID(&subtype, &MFVideoFormat_NV12))
+++                pix_fmt = AV_PIX_FMT_NV12;
+++            else if (IsEqualGUID(&subtype, &MFVideoFormat_P010))
+++                pix_fmt = AV_PIX_FMT_P010;
+++        }
+++        if (pix_fmt != AV_PIX_FMT_NONE)
+++            break;
+++        IMFMediaType_Release(type);
+++    }
+++
+++    hr = IMFTransform_SetOutputType(c->mft, c->out_stream_id, type, 0);
+++    if (FAILED(hr)) {
+++        av_log(avctx, AV_LOG_ERROR, "output type rejected (%s)\n", ff_hr_str(hr));
+++        IMFMediaType_Release(type);
+++        return AVERROR_EXTERNAL;
+++    }
+++
+++    ff_MFGetAttributeSize((IMFAttributes *)type, &MF_MT_FRAME_SIZE, &width, &height);
+++    visible_w = width;
+++    visible_h = height;
+++    hr = IMFMediaType_GetBlob(type, &MF_MT_MINIMUM_DISPLAY_APERTURE,
+++                              (UINT8 *)&area, sizeof(area), NULL);
+++    if (!FAILED(hr) && area.Area.cx > 0 && area.Area.cy > 0) {
+++        visible_w = area.Area.cx;
+++        visible_h = area.Area.cy;
+++    }
+++    if (FAILED(IMFMediaType_GetUINT32(type, &MF_MT_DEFAULT_STRIDE, &stride)))
+++        stride = width * (pix_fmt == AV_PIX_FMT_P010 ? 2 : 1);
+++    IMFMediaType_Release(type);
+++
+++    c->coded_height = height;
+++    c->stride = stride;
+++
+++    if (visible_w > 0 && visible_h > 0) {
+++        ret = ff_set_dimensions(avctx, visible_w, visible_h);
+++        if (ret < 0)
+++            return ret;
+++    }
+++    avctx->pix_fmt = pix_fmt;
+++
+++    hr = IMFTransform_GetOutputStreamInfo(c->mft, c->out_stream_id, &c->out_info);
+++    if (FAILED(hr))
+++        return AVERROR_EXTERNAL;
+++
+++    av_log(avctx, AV_LOG_VERBOSE, "output %dx%d (coded %ux%u) stride %u %s\n",
+++           visible_w, visible_h, width, height, stride,
+++           pix_fmt == AV_PIX_FMT_P010 ? "p010" : "nv12");
+++    return 0;
+++}
+++
+++static int mfdec_send_packet(AVCodecContext *avctx)
+++{
+++    MFDecContext *c = avctx->priv_data;
+++    AVRational tb = mfdec_timebase(avctx);
+++    int64_t pts = c->pkt->pts != AV_NOPTS_VALUE ? c->pkt->pts : c->pkt->dts;
+++    IMFSample *sample;
+++    HRESULT hr;
+++
+++    sample = ff_create_memory_sample(&c->functions, c->pkt->data, c->pkt->size, 16);
+++    if (!sample)
+++        return AVERROR(ENOMEM);
+++
+++    if (pts != AV_NOPTS_VALUE)
+++        IMFSample_SetSampleTime(sample, av_rescale_q(pts, tb, MF_TIMEBASE));
+++    if (c->pkt->duration > 0)
+++        IMFSample_SetSampleDuration(sample,
+++                                    av_rescale_q(c->pkt->duration, tb, MF_TIMEBASE));
+++
+++    hr = IMFTransform_ProcessInput(c->mft, c->in_stream_id, sample, 0);
+++    IMFSample_Release(sample);
+++    if (hr == MF_E_NOTACCEPTING)
+++        return 0;                   // keep the packet and take output first
+++    if (FAILED(hr)) {
+++        av_log(avctx, AV_LOG_ERROR, "ProcessInput failed (%s)\n", ff_hr_str(hr));
+++        return AVERROR_EXTERNAL;
+++    }
+++
+++    av_packet_unref(c->pkt);
+++    c->has_pkt = 0;
+++    return 0;
+++}
+++
+++static int mfdec_copy_frame(AVCodecContext *avctx, IMFSample *sample, AVFrame *frame)
+++{
+++    MFDecContext *c = avctx->priv_data;
+++    IMFMediaBuffer *buffer;
+++    LONGLONG time;
+++    DWORD length;
+++    BYTE *data;
+++    size_t needed;
+++    int bytes, ret;
+++    HRESULT hr;
+++
+++    hr = IMFSample_ConvertToContiguousBuffer(sample, &buffer);
+++    if (FAILED(hr))
+++        return AVERROR_EXTERNAL;
+++    hr = IMFMediaBuffer_Lock(buffer, &data, NULL, &length);
+++    if (FAILED(hr)) {
+++        IMFMediaBuffer_Release(buffer);
+++        return AVERROR_EXTERNAL;
+++    }
+++
+++    ret = ff_get_buffer(avctx, frame, 0);
+++    if (ret < 0)
+++        goto done;
+++
+++    bytes = avctx->width * (avctx->pix_fmt == AV_PIX_FMT_P010 ? 2 : 1);
+++    needed = (size_t)c->stride * (c->coded_height + (avctx->height + 1) / 2);
+++    if (c->stride < bytes || c->coded_height < avctx->height || length < needed) {
+++        av_log(avctx, AV_LOG_ERROR, "unexpected output size %lu, need %"SIZE_SPECIFIER"\n",
+++               length, needed);
+++        ret = AVERROR_EXTERNAL;
+++        goto done;
+++    }
+++
+++    av_image_copy_plane(frame->data[0], frame->linesize[0], data, c->stride,
+++                        bytes, avctx->height);
+++    av_image_copy_plane(frame->data[1], frame->linesize[1],
+++                        data + (size_t)c->stride * c->coded_height, c->stride,
+++                        FFALIGN(bytes, avctx->pix_fmt == AV_PIX_FMT_P010 ? 4 : 2),
+++                        (avctx->height + 1) / 2);
+++
+++    if (!FAILED(IMFSample_GetSampleTime(sample, &time)))
+++        frame->pts = av_rescale_q(time, MF_TIMEBASE, mfdec_timebase(avctx));
+++    frame->pkt_dts = AV_NOPTS_VALUE;
+++    ret = 0;
+++
+++done:
+++    IMFMediaBuffer_Unlock(buffer);
+++    IMFMediaBuffer_Release(buffer);
+++    return ret;
+++}
+++
+++// 0: a frame, AVERROR(EAGAIN): the transform wants input, or an error.
+++static int mfdec_process_output(AVCodecContext *avctx, AVFrame *frame)
+++{
+++    MFDecContext *c = avctx->priv_data;
+++
+++    for (;;) {
+++        MFT_OUTPUT_DATA_BUFFER out = { 0 };
+++        DWORD status = 0;
+++        int provides = c->out_info.dwFlags & MFT_OUTPUT_STREAM_PROVIDES_SAMPLES;
+++        HRESULT hr;
+++        int ret;
+++
+++        out.dwStreamID = c->out_stream_id;
+++        if (!provides) {
+++            out.pSample = ff_create_memory_sample(&c->functions, NULL,
+++                                                  c->out_info.cbSize,
+++                                                  c->out_info.cbAlignment);
+++            if (!out.pSample)
+++                return AVERROR(ENOMEM);
+++        }
+++
+++        hr = IMFTransform_ProcessOutput(c->mft, 0, 1, &out, &status);
+++        if (out.pEvents)
+++            IMFCollection_Release(out.pEvents);
+++
+++        if (hr == S_OK && out.pSample) {
+++            ret = mfdec_copy_frame(avctx, out.pSample, frame);
+++            IMFSample_Release(out.pSample);
+++            return ret;
+++        }
+++        if (out.pSample)
+++            IMFSample_Release(out.pSample);
+++
+++        if (hr == MF_E_TRANSFORM_NEED_MORE_INPUT)
+++            return AVERROR(EAGAIN);
+++        if (hr == MF_E_TRANSFORM_STREAM_CHANGE) {
+++            ret = mfdec_set_output_type(avctx);
+++            if (ret < 0)
+++                return ret;
+++            continue;
+++        }
+++        av_log(avctx, AV_LOG_ERROR, "ProcessOutput failed (%s)\n", ff_hr_str(hr));
+++        return AVERROR_EXTERNAL;
+++    }
+++}
+++
+++static int mfdec_receive_frame(AVCodecContext *avctx, AVFrame *frame)
+++{
+++    MFDecContext *c = avctx->priv_data;
+++    int ret;
+++
+++    for (;;) {
+++        ret = mfdec_process_output(avctx, frame);
+++        if (ret != AVERROR(EAGAIN))
+++            return ret;
+++
+++        if (c->draining)
+++            return AVERROR_EOF;
+++
+++        if (!c->has_pkt) {
+++            ret = ff_decode_get_packet(avctx, c->pkt);
+++            if (ret == AVERROR_EOF) {
+++                IMFTransform_ProcessMessage(c->mft, MFT_MESSAGE_NOTIFY_END_OF_STREAM, 0);
+++                IMFTransform_ProcessMessage(c->mft, MFT_MESSAGE_COMMAND_DRAIN, 0);
+++                c->draining = 1;
+++                continue;
+++            }
+++            if (ret < 0)
+++                return ret;
+++            c->has_pkt = 1;
+++        }
+++
+++        ret = mfdec_send_packet(avctx);
+++        if (ret < 0)
+++            return ret;
+++    }
+++}
+++
+++static void mfdec_flush(AVCodecContext *avctx)
+++{
+++    MFDecContext *c = avctx->priv_data;
+++
+++    IMFTransform_ProcessMessage(c->mft, MFT_MESSAGE_COMMAND_FLUSH, 0);
+++    av_packet_unref(c->pkt);
+++    c->has_pkt = 0;
+++    c->draining = 0;
+++}
+++
+++#define LOAD_MF_FUNCTION(func_name)                                            \
+++    c->functions.func_name = (void *)dlsym(c->library, #func_name);            \
+++    if (!c->functions.func_name) {                                             \
+++        av_log(avctx, AV_LOG_ERROR, "mfplat.dll lacks " #func_name "\n");      \
+++        return AVERROR(ENOSYS);                                                \
+++    }
+++
+++static av_cold int mfdec_init(AVCodecContext *avctx)
+++{
+++    MFDecContext *c = avctx->priv_data;
+++    MFT_REGISTER_TYPE_INFO reg = { 0 };
+++    const CLSID *subtype = ff_codec_to_mf_subtype(avctx->codec_id);
+++    HRESULT hr;
+++    int ret;
+++
+++    if (!subtype)
+++        return AVERROR(ENOSYS);
+++
+++    c->pkt = av_packet_alloc();
+++    if (!c->pkt)
+++        return AVERROR(ENOMEM);
+++
+++    // Loaded at run time: the N editions of Windows have no Media Foundation.
+++    c->library = dlopen("mfplat.dll", 0);
+++    if (!c->library) {
+++        av_log(avctx, AV_LOG_ERROR, "mfplat.dll failed to open\n");
+++        return AVERROR(ENOSYS);
+++    }
+++    LOAD_MF_FUNCTION(MFStartup);
+++    LOAD_MF_FUNCTION(MFShutdown);
+++    LOAD_MF_FUNCTION(MFCreateAlignedMemoryBuffer);
+++    LOAD_MF_FUNCTION(MFCreateSample);
+++    LOAD_MF_FUNCTION(MFCreateMediaType);
+++    LOAD_MF_FUNCTION(MFTEnumEx);
+++
+++    reg.guidMajorType = MFMediaType_Video;
+++    reg.guidSubtype = *subtype;
+++    ret = ff_instantiate_mf(avctx, &c->functions, MFT_CATEGORY_VIDEO_DECODER,
+++                            &reg, NULL, 0, &c->mft);
+++    if (ret < 0)
+++        return ret;
+++
+++    hr = IMFTransform_GetStreamIDs(c->mft, 1, &c->in_stream_id, 1, &c->out_stream_id);
+++    if (hr == E_NOTIMPL) {
+++        c->in_stream_id = c->out_stream_id = 0;
+++    } else if (FAILED(hr)) {
+++        av_log(avctx, AV_LOG_ERROR, "no stream IDs (%s)\n", ff_hr_str(hr));
+++        return AVERROR_EXTERNAL;
+++    }
+++
+++    if ((ret = mfdec_set_input_type(avctx)) < 0)
+++        return ret;
+++    if ((ret = mfdec_set_output_type(avctx)) < 0)
+++        return ret;
+++
+++    IMFTransform_ProcessMessage(c->mft, MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, 0);
+++    IMFTransform_ProcessMessage(c->mft, MFT_MESSAGE_NOTIFY_START_OF_STREAM, 0);
+++    return 0;
+++}
+++
+++static av_cold int mfdec_close(AVCodecContext *avctx)
+++{
+++    MFDecContext *c = avctx->priv_data;
+++
+++    if (c->mft)
+++        ff_free_mf(&c->functions, &c->mft);
+++    if (c->library)
+++        dlclose(c->library);
+++    c->library = NULL;
+++    av_packet_free(&c->pkt);
+++    return 0;
+++}
+++
+++#define MF_DECODER(NAME, ID, BSF)                                              \
+++    const FFCodec ff_ ## NAME ## _mf_decoder = {                               \
+++        .p.name         = #NAME "_mf",                                         \
+++        CODEC_LONG_NAME(#ID " via MediaFoundation"),                           \
+++        .p.type         = AVMEDIA_TYPE_VIDEO,                                  \
+++        .p.id           = AV_CODEC_ID_ ## ID,                                  \
+++        .priv_data_size = sizeof(MFDecContext),                                \
+++        .init           = mfdec_init,                                          \
+++        .close          = mfdec_close,                                         \
+++        FF_CODEC_RECEIVE_FRAME_CB(mfdec_receive_frame),                        \
+++        .flush          = mfdec_flush,                                         \
+++        .p.capabilities = AV_CODEC_CAP_DELAY | AV_CODEC_CAP_AVOID_PROBING |    \
+++                          AV_CODEC_CAP_HYBRID | AV_CODEC_CAP_DR1,              \
+++        .caps_internal  = FF_CODEC_CAP_INIT_CLEANUP |                          \
+++                          FF_CODEC_CAP_NOT_INIT_THREADSAFE,                    \
+++        .bsfs           = BSF,                                                 \
+++    };
+++
+++#if CONFIG_H264_MF_DECODER
+++MF_DECODER(h264, H264, "h264_mp4toannexb")
+++#endif
+++#if CONFIG_HEVC_MF_DECODER
+++MF_DECODER(hevc, HEVC, "hevc_mp4toannexb")
+++#endif
++-- 
++2.55.0.windows.5
++

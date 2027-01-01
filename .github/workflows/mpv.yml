@@ -152,7 +152,7 @@ jobs:
           if grep -E '^#define CONFIG_(LIBX264|LIBX264RGB|LIBX265|LIBOPENH264|LIBKVAZAAR)_ENCODER 1' "$c"; then
             echo "software H.264 or HEVC encoder in the build"; exit 1
           fi
-          for d in H264_QSV H264_CUVID H264_AMF HEVC_QSV HEVC_CUVID HEVC_AMF; do
+          for d in H264_QSV H264_CUVID H264_AMF H264_MF HEVC_QSV HEVC_CUVID HEVC_AMF HEVC_MF; do
             grep -qx "#define CONFIG_${d}_DECODER 1" "$c"
           done
 
