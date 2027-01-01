@@ -745,8 +745,8 @@ diff --git a/packages/ffmpeg-0002-mf-decoder.patch b/packages/ffmpeg-0002-mf-dec
 new file mode 100644
 --- /dev/null
 +++ b/packages/ffmpeg-0002-mf-decoder.patch
-@@ -0,0 +1,512 @@
-+From eb41a7d790173b6e61fe9211c2fc509e31d3c4a2 Mon Sep 17 00:00:00 2001
+@@ -0,0 +1,557 @@
++From 1d4bdc74723a2ee3baf703fe4cf6f5958595bcb2 Mon Sep 17 00:00:00 2001
 +From: build <build@localhost>
 +Date: Fri, 1 Jan 2027 15:16:37 +0800
 +Subject: [PATCH] avcodec: add software-mode MediaFoundation H.264 and HEVC
@@ -757,8 +757,8 @@ new file mode 100644
 + configure              |   4 +
 + libavcodec/Makefile    |   2 +
 + libavcodec/allcodecs.c |   3 +
-+ libavcodec/mfdec.c     | 432 +++++++++++++++++++++++++++++++++++++++++
-+ 4 files changed, 441 insertions(+)
++ libavcodec/mfdec.c     | 477 +++++++++++++++++++++++++++++++++++++++++
++ 4 files changed, 486 insertions(+)
 + create mode 100644 libavcodec/mfdec.c
 +
 +diff --git a/configure b/configure
@@ -819,10 +819,10 @@ new file mode 100644
 + extern const FFCodec ff_vp9_qsv_decoder;
 +diff --git a/libavcodec/mfdec.c b/libavcodec/mfdec.c
 +new file mode 100644
-+index 0000000..5a7fde2
++index 0000000..c62bf67
 +--- /dev/null
 ++++ b/libavcodec/mfdec.c
-+@@ -0,0 +1,432 @@
++@@ -0,0 +1,477 @@
 ++/*
 ++ * MediaFoundation video decoder wrapper, software mode only
 ++ *
@@ -875,6 +875,7 @@ new file mode 100644
 ++    AVPacket *pkt;          // packet the transform has not accepted yet
 ++    int has_pkt;
 ++    int draining;
+++    int failed;             // the transform gave up: consume input, report it
 ++    int coded_height;
 ++    int stride;
 ++} MFDecContext;
@@ -1075,6 +1076,8 @@ new file mode 100644
 ++{
 ++    MFDecContext *c = avctx->priv_data;
 ++
+++    int changes = 0;
+++
 ++    for (;;) {
 ++        MFT_OUTPUT_DATA_BUFFER out = { 0 };
 ++        DWORD status = 0;
@@ -1105,7 +1108,7 @@ new file mode 100644
 ++
 ++        if (hr == MF_E_TRANSFORM_NEED_MORE_INPUT)
 ++            return AVERROR(EAGAIN);
-++        if (hr == MF_E_TRANSFORM_STREAM_CHANGE) {
+++        if (hr == MF_E_TRANSFORM_STREAM_CHANGE && changes++ < 4) {
 ++            ret = mfdec_set_output_type(avctx);
 ++            if (ret < 0)
 ++                return ret;
@@ -1116,15 +1119,39 @@ new file mode 100644
 ++    }
 ++}
 ++
-++static int mfdec_receive_frame(AVCodecContext *avctx, AVFrame *frame)
+++// After a failure every packet is still taken, or the caller would ask again
+++// forever: one error per packet, then the end of the stream.
+++static int mfdec_discard(AVCodecContext *avctx)
 ++{
 ++    MFDecContext *c = avctx->priv_data;
 ++    int ret;
 ++
+++    if (!c->has_pkt) {
+++        ret = ff_decode_get_packet(avctx, c->pkt);
+++        if (ret < 0)
+++            return ret;
+++    }
+++    av_packet_unref(c->pkt);
+++    c->has_pkt = 0;
+++    return AVERROR_INVALIDDATA;
+++}
+++
+++static int mfdec_receive_frame(AVCodecContext *avctx, AVFrame *frame)
+++{
+++    MFDecContext *c = avctx->priv_data;
+++    int stalled = 0;
+++    int ret;
+++
+++    if (c->failed)
+++        return mfdec_discard(avctx);
+++
 ++    for (;;) {
 ++        ret = mfdec_process_output(avctx, frame);
-++        if (ret != AVERROR(EAGAIN))
+++        if (ret != AVERROR(EAGAIN)) {
+++            if (ret < 0)
+++                c->failed = 1;
 ++            return ret;
+++        }
 ++
 ++        if (c->draining)
 ++            return AVERROR_EOF;
@@ -1143,8 +1170,15 @@ new file mode 100644
 ++        }
 ++
 ++        ret = mfdec_send_packet(avctx);
-++        if (ret < 0)
+++        // A transform that wants input but will not take it would loop here.
+++        if (ret >= 0 && c->has_pkt && ++stalled > 4) {
+++            av_log(avctx, AV_LOG_ERROR, "the decoder stopped accepting input\n");
+++            ret = AVERROR_EXTERNAL;
+++        }
+++        if (ret < 0) {
+++            c->failed = 1;
 ++            return ret;
+++        }
 ++    }
 ++}
 ++
@@ -1156,6 +1190,7 @@ new file mode 100644
 ++    av_packet_unref(c->pkt);
 ++    c->has_pkt = 0;
 ++    c->draining = 0;
+++    c->failed = 0;
 ++}
 ++
 ++#define LOAD_MF_FUNCTION(func_name)                                            \
@@ -1175,6 +1210,16 @@ new file mode 100644
 ++
 ++    if (!subtype)
 ++        return AVERROR(ENOSYS);
+++
+++    // Windows decodes 8-bit 4:2:0 H.264 only. Say so now, when it is known.
+++    if (avctx->codec_id == AV_CODEC_ID_H264 &&
+++        avctx->profile != AV_PROFILE_UNKNOWN &&
+++        (avctx->profile & ~AV_PROFILE_H264_CONSTRAINED & ~AV_PROFILE_H264_INTRA)
+++            > AV_PROFILE_H264_HIGH) {
+++        av_log(avctx, AV_LOG_ERROR, "H.264 profile %d (10-bit, 4:2:2 or 4:4:4) "
+++               "is not supported by Windows\n", avctx->profile);
+++        return AVERROR(ENOSYS);
+++    }
 ++
 ++    c->pkt = av_packet_alloc();
 ++    if (!c->pkt)
