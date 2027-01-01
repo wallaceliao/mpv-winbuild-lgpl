@@ -37,7 +37,7 @@ jobs:
           set -euo pipefail
           cd ffmpeg
           ./configure --arch=x86_64 --target-os=mingw32 --cross-prefix=x86_64-w64-mingw32- \
-            --enable-cross-compile --disable-autodetect --enable-w32threads --enable-mediafoundation \
+            --enable-cross-compile --disable-autodetect --enable-w32threads --enable-mediafoundation --enable-d3d11va \
             --disable-doc --disable-ffplay --disable-network --extra-ldflags=-static \
             --disable-decoder=h264,hevc,vvc
           grep -E 'CONFIG_(H264|HEVC)_MF_DECODER ' config_components.h
