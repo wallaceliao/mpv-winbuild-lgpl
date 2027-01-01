@@ -746,7 +746,7 @@ new file mode 100644
 --- /dev/null
 +++ b/packages/ffmpeg-0002-mf-decoder.patch
 @@ -0,0 +1,510 @@
-+From 90d42b90aaae31125eb250b9bb612741daa1fe13 Mon Sep 17 00:00:00 2001
++From 95ce7f9fb36b628f08611dade78ee57ce38c49f4 Mon Sep 17 00:00:00 2001
 +From: build <build@localhost>
 +Date: Fri, 1 Jan 2027 15:16:37 +0800
 +Subject: [PATCH] avcodec: add software-mode MediaFoundation H.264 and HEVC
@@ -819,7 +819,7 @@ new file mode 100644
 + extern const FFCodec ff_vp9_qsv_decoder;
 +diff --git a/libavcodec/mfdec.c b/libavcodec/mfdec.c
 +new file mode 100644
-+index 0000000..647b3ef
++index 0000000..63e9cc5
 +--- /dev/null
 ++++ b/libavcodec/mfdec.c
 +@@ -0,0 +1,430 @@
@@ -1044,7 +1044,7 @@ new file mode 100644
 ++    bytes = avctx->width * (avctx->pix_fmt == AV_PIX_FMT_P010 ? 2 : 1);
 ++    needed = (size_t)c->stride * (c->coded_height + (avctx->height + 1) / 2);
 ++    if (c->stride < bytes || c->coded_height < avctx->height || length < needed) {
-++        av_log(avctx, AV_LOG_ERROR, "unexpected output size %lu, need %"SIZE_SPECIFIER"\n",
+++        av_log(avctx, AV_LOG_ERROR, "unexpected output size %lu, need %zu\n",
 ++               length, needed);
 ++        ret = AVERROR_EXTERNAL;
 ++        goto done;
