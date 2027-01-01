@@ -745,8 +745,8 @@ diff --git a/packages/ffmpeg-0002-mf-decoder.patch b/packages/ffmpeg-0002-mf-dec
 new file mode 100644
 --- /dev/null
 +++ b/packages/ffmpeg-0002-mf-decoder.patch
-@@ -0,0 +1,557 @@
-+From 1d4bdc74723a2ee3baf703fe4cf6f5958595bcb2 Mon Sep 17 00:00:00 2001
+@@ -0,0 +1,588 @@
++From 93f299451b96b2fedf3c074963ccee82216cb1da Mon Sep 17 00:00:00 2001
 +From: build <build@localhost>
 +Date: Fri, 1 Jan 2027 15:16:37 +0800
 +Subject: [PATCH] avcodec: add software-mode MediaFoundation H.264 and HEVC
@@ -757,8 +757,8 @@ new file mode 100644
 + configure              |   4 +
 + libavcodec/Makefile    |   2 +
 + libavcodec/allcodecs.c |   3 +
-+ libavcodec/mfdec.c     | 477 +++++++++++++++++++++++++++++++++++++++++
-+ 4 files changed, 486 insertions(+)
++ libavcodec/mfdec.c     | 508 +++++++++++++++++++++++++++++++++++++++++
++ 4 files changed, 517 insertions(+)
 + create mode 100644 libavcodec/mfdec.c
 +
 +diff --git a/configure b/configure
@@ -819,10 +819,10 @@ new file mode 100644
 + extern const FFCodec ff_vp9_qsv_decoder;
 +diff --git a/libavcodec/mfdec.c b/libavcodec/mfdec.c
 +new file mode 100644
-+index 0000000..c62bf67
++index 0000000..fcb3076
 +--- /dev/null
 ++++ b/libavcodec/mfdec.c
-+@@ -0,0 +1,477 @@
++@@ -0,0 +1,508 @@
 ++/*
 ++ * MediaFoundation video decoder wrapper, software mode only
 ++ *
@@ -860,6 +860,8 @@ new file mode 100644
 ++#include "mf_utils.h"
 ++#include "codec_internal.h"
 ++#include "decode.h"
+++#include "internal.h"
+++#include "libavcodec/bsf.h"
 ++#include "libavutil/imgutils.h"
 ++#include "libavutil/mathematics.h"
 ++#include "compat/w32dlfcn.h"
@@ -875,6 +877,8 @@ new file mode 100644
 ++    AVPacket *pkt;          // packet the transform has not accepted yet
 ++    int has_pkt;
 ++    int draining;
+++    int need_params;        // the next packet must carry the parameter sets
+++    int no_pts;             // the stream has none: do not report invented ones
 ++    int failed;             // the transform gave up: consume input, report it
 ++    int coded_height;
 ++    int stride;
@@ -993,12 +997,35 @@ new file mode 100644
 ++    MFDecContext *c = avctx->priv_data;
 ++    AVRational tb = mfdec_timebase(avctx);
 ++    int64_t pts = c->pkt->pts != AV_NOPTS_VALUE ? c->pkt->pts : c->pkt->dts;
+++    // The bitstream filter adds SPS/PPS (and VPS) before IDR pictures only. A
+++    // seek can land on another kind of keyframe, and this decoder then never
+++    // learns the parameters, so send them once after opening and after a flush.
+++    const AVCodecParameters *par = avctx->internal->bsf ? avctx->internal->bsf->par_out : NULL;
+++    int extra = c->need_params && par ? par->extradata_size : 0;
+++    uint8_t *joined = NULL;
 ++    IMFSample *sample;
 ++    HRESULT hr;
 ++
-++    sample = ff_create_memory_sample(&c->functions, c->pkt->data, c->pkt->size, 16);
+++    // Only an Annex B block (it starts with a start code) can be prepended.
+++    if (extra < 4 || par->extradata[0] || par->extradata[1] || par->extradata[2] > 1)
+++        extra = 0;
+++    if (extra) {
+++        joined = av_malloc((size_t)extra + c->pkt->size);
+++        if (!joined)
+++            return AVERROR(ENOMEM);
+++        memcpy(joined, par->extradata, extra);
+++        memcpy(joined + extra, c->pkt->data, c->pkt->size);
+++    }
+++
+++    sample = ff_create_memory_sample(&c->functions, joined ? joined : c->pkt->data,
+++                                     c->pkt->size + extra, 16);
+++    av_free(joined);
 ++    if (!sample)
 ++        return AVERROR(ENOMEM);
+++    if (c->pkt->flags & AV_PKT_FLAG_KEY)
+++        IMFSample_SetUINT32(sample, &MFSampleExtension_CleanPoint, 1);
+++    if (pts == AV_NOPTS_VALUE)
+++        c->no_pts = 1;
 ++
 ++    if (pts != AV_NOPTS_VALUE)
 ++        IMFSample_SetSampleTime(sample, av_rescale_q(pts, tb, MF_TIMEBASE));
@@ -1017,6 +1044,7 @@ new file mode 100644
 ++
 ++    av_packet_unref(c->pkt);
 ++    c->has_pkt = 0;
+++    c->need_params = 0;
 ++    return 0;
 ++}
 ++
@@ -1060,7 +1088,7 @@ new file mode 100644
 ++                        FFALIGN(bytes, avctx->pix_fmt == AV_PIX_FMT_P010 ? 4 : 2),
 ++                        (avctx->height + 1) / 2);
 ++
-++    if (!FAILED(IMFSample_GetSampleTime(sample, &time)))
+++    if (!c->no_pts && !FAILED(IMFSample_GetSampleTime(sample, &time)))
 ++        frame->pts = av_rescale_q(time, MF_TIMEBASE, mfdec_timebase(avctx));
 ++    frame->pkt_dts = AV_NOPTS_VALUE;
 ++    ret = 0;
@@ -1191,6 +1219,7 @@ new file mode 100644
 ++    c->has_pkt = 0;
 ++    c->draining = 0;
 ++    c->failed = 0;
+++    c->need_params = 1;
 ++}
 ++
 ++#define LOAD_MF_FUNCTION(func_name)                                            \
@@ -1220,6 +1249,8 @@ new file mode 100644
 ++               "is not supported by Windows\n", avctx->profile);
 ++        return AVERROR(ENOSYS);
 ++    }
+++
+++    c->need_params = 1;
 ++
 ++    c->pkt = av_packet_alloc();
 ++    if (!c->pkt)
